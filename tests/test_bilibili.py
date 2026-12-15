@@ -25,6 +25,32 @@ class BilibiliUrlTests(unittest.TestCase):
             ],
         )
 
+    def test_extracts_bangumi_ep_and_ss_urls_without_duplicates(self) -> None:
+        text = (
+            "【凡人修仙传：第17话 凡人风起天南17重制版】 "
+            "https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web，"
+            "移动端重复 https://m.bilibili.com/bangumi/play/ep733332 "
+            "番剧季 https://www.bilibili.com/bangumi/play/ss28747。"
+        )
+
+        self.assertEqual(
+            bilibili.extract_urls(text),
+            [
+                "https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web",
+                "https://www.bilibili.com/bangumi/play/ss28747",
+            ],
+        )
+
+    def test_normalizes_mobile_bangumi_url_for_yt_dlp(self) -> None:
+        self.assertEqual(
+            bilibili.normalize_url("https://m.bilibili.com/bangumi/play/ep733332?from=share"),
+            "https://www.bilibili.com/bangumi/play/ep733332?from=share",
+        )
+        self.assertEqual(
+            bilibili.normalize_url("https://m.bilibili.com/video/BV1oHNv6kEzB"),
+            "https://m.bilibili.com/video/BV1oHNv6kEzB",
+        )
+
     def test_rejects_non_video_page(self) -> None:
         with self.assertRaises(bilibili.BilibiliDownloadError):
             bilibili.extract_url("https://www.bilibili.com/")
@@ -32,10 +58,17 @@ class BilibiliUrlTests(unittest.TestCase):
     def test_task_input_dispatch_uses_bilibili_parser(self) -> None:
         urls = extract_task_inputs(
             "Bilibili",
-            "【视频】https://www.bilibili.com/video/BV1oHNv6kEzB/",
+            "【视频】https://www.bilibili.com/video/BV1oHNv6kEzB/\n"
+            "【凡人修仙传：第17话】https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web",
             single=False,
         )
-        self.assertEqual(urls, ["https://www.bilibili.com/video/BV1oHNv6kEzB/"])
+        self.assertEqual(
+            urls,
+            [
+                "https://www.bilibili.com/video/BV1oHNv6kEzB/",
+                "https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web",
+            ],
+        )
 
 
 class BilibiliMediaTests(unittest.TestCase):
@@ -90,6 +123,195 @@ class BilibiliMediaTests(unittest.TestCase):
         logger.error("Unable to extract video data")
 
         self.assertEqual(messages, ["Bilibili 错误：Unable to extract video data"])
+
+    def test_yt_dlp_logger_translates_preview_warning(self) -> None:
+        messages: list[str] = []
+        logger = bilibili._YtDlpLogger(messages.append)
+
+        logger.warning("Only preview format is available, you have to become a premium member")
+
+        self.assertEqual(
+            messages,
+            ["Bilibili 提示：当前账号权限仅能获取试看片段；如需完整正片，请确认已登录有效大会员账号。"],
+        )
+
+    def test_friendly_download_error_distinguishes_premium_and_geo_restriction(self) -> None:
+        self.assertIn(
+            "需要登录/大会员权限",
+            bilibili._friendly_download_error(Exception("This video is for premium members only")),
+        )
+        self.assertIn(
+            "地区限制",
+            bilibili._friendly_download_error(Exception("This video is restricted")),
+        )
+
+    def test_bangumi_metadata_uses_series_and_ep_id_without_duplicate_cover_prefix(self) -> None:
+        info = {
+            "id": "733332",
+            "episode_id": "733332",
+            "title": "17 凡人风起天南17重制版",
+            "series": "凡人修仙传",
+            "webpage_url": "https://www.bilibili.com/bangumi/play/ep733332/",
+            "requested_formats": [{"format_id": "30080"}],
+        }
+        self.assertEqual(bilibili._info_content_id(info), "ep733332")
+        self.assertEqual(bilibili._info_author(info), "凡人修仙传")
+        self.assertEqual(bilibili._info_title(info), "凡人修仙传 17 凡人风起天南17重制版")
+
+        with tempfile.TemporaryDirectory() as temp_name:
+            target = Path(temp_name) / "Bilibili_凡人修仙传 17 凡人风起天南17重制版_ep733332.mp4"
+            target.write_bytes(b"mp4")
+            report = bilibili.build_report(
+                info,
+                target,
+                {"resolution": "1920x1080", "fps": 25.0, "video_codec": "h264", "audio_codec": "aac"},
+            )
+            self.assertEqual(report["video_id"], "ep733332")
+            self.assertEqual(report["author"], "凡人修仙传")
+            self.assertEqual(report["title"], "凡人修仙传 17 凡人风起天南17重制版")
+
+            with patch("downloaders.bilibili.covers.download_best_cover", return_value={"path": "c.jpg"}) as dl_cover:
+                bilibili.download_cover_from_info(info, temp_name)
+                self.assertEqual(
+                    dl_cover.call_args.args[2],
+                    "Bilibili_凡人修仙传_17 凡人风起天南17重制版_ep733332",
+                )
+
+    @patch("downloaders.bilibili.requests.get")
+    def test_attach_backup_urls_supports_bangumi_playurl_and_dolby_audio(self, requests_get) -> None:
+        response = MagicMock()
+        response.json.return_value = {
+            "code": 0,
+            "result": {
+                "video_info": {
+                    "dash": {
+                        "video": [
+                            {
+                                "id": 120,
+                                "codecs": "hev1.1.6.L150.90",
+                                "baseUrl": "https://main.cdn/30120.m4s?sig=1",
+                                "backupUrl": ["https://backup.cdn/30120.m4s?sig=1"],
+                            }
+                        ],
+                        "audio": [],
+                        "dolby": {
+                            "audio": [
+                                {
+                                    "id": 30250,
+                                    "codecs": "ec-3",
+                                    "baseUrl": "https://main.cdn/30250.m4s?sig=1",
+                                    "backupUrl": ["https://backup.cdn/30250.m4s?sig=1"],
+                                }
+                            ]
+                        },
+                    }
+                }
+            },
+        }
+        requests_get.return_value = response
+        info = {
+            "id": "733332",
+            "episode_id": "733332",
+            "webpage_url": "https://www.bilibili.com/bangumi/play/ep733332/",
+            "requested_formats": [
+                {"format_id": "30120", "url": "https://main.cdn/30120.m4s?sig=1", "vcodec": "hev1.1.6.L150.90"},
+                {"format_id": "30250", "url": "https://main.cdn/30250.m4s?sig=1", "acodec": "ec-3", "vcodec": "none"},
+            ],
+        }
+        messages: list[str] = []
+
+        bilibili.attach_backup_urls(info, MagicMock(), messages.append, cookie_header="SESSDATA=vip")
+
+        self.assertEqual(
+            requests_get.call_args.args[0],
+            "https://api.bilibili.com/pgc/player/web/v2/playurl",
+        )
+        self.assertEqual(requests_get.call_args.kwargs["params"]["ep_id"], "733332")
+        self.assertEqual(requests_get.call_args.kwargs["headers"]["Cookie"], "SESSDATA=vip")
+        self.assertEqual(
+            info["requested_formats"][0]["_download_urls"],
+            ["https://main.cdn/30120.m4s?sig=1", "https://backup.cdn/30120.m4s?sig=1"],
+        )
+        self.assertEqual(
+            info["requested_formats"][1]["_download_urls"],
+            ["https://main.cdn/30250.m4s?sig=1", "https://backup.cdn/30250.m4s?sig=1"],
+        )
+        self.assertTrue(any("2 个" in message for message in messages))
+
+    @patch("downloaders.bilibili.probe_media")
+    @patch("downloaders.bilibili.download_selected_media")
+    @patch("downloaders.bilibili.attach_backup_urls")
+    @patch("downloaders.bilibili.YoutubeDL")
+    @patch("downloaders.bilibili.find_executable")
+    def test_download_video_limits_bangumi_season_url_to_first_episode(
+        self,
+        find_exe,
+        ydl_cls,
+        _attach_backups,
+        download_media,
+        probe_media,
+    ) -> None:
+        find_exe.side_effect = lambda name: f"C:/bin/{name}.exe"
+        captured_options: dict = {}
+
+        class FakeYdl:
+            def __init__(self, options):
+                captured_options.update(options)
+                self.cookiejar = MagicMock()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, url, download=False):
+                self.url = url
+                self.download = download
+                return {
+                    "_type": "playlist",
+                    "entries": [
+                        {
+                            "id": "733316",
+                            "episode_id": "733316",
+                            "title": "1 凡人风起天南1重制版",
+                            "series": "凡人修仙传",
+                            "webpage_url": "https://www.bilibili.com/bangumi/play/ep733316",
+                        }
+                    ],
+                }
+
+        ydl_cls.side_effect = FakeYdl
+
+        def fake_download(_info, temp_dir, _ffmpeg, _logger, max_workers=4):
+            path = Path(temp_dir) / "Bilibili_凡人修仙传 1 凡人风起天南1重制版_ep733316.mp4"
+            path.write_bytes(b"video")
+            return path
+
+        download_media.side_effect = fake_download
+        probe_media.return_value = {
+            "has_video": True,
+            "has_audio": True,
+            "resolution": "1920x1080",
+            "fps": 25.0,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        }
+        messages: list[str] = []
+
+        with tempfile.TemporaryDirectory() as temp_name:
+            report = bilibili.download_video(
+                "https://m.bilibili.com/bangumi/play/ss28747",
+                Path(temp_name),
+                log=messages.append,
+                organize_by_author=True,
+            )
+
+        self.assertEqual(captured_options.get("playlist_items"), "1")
+        self.assertEqual(report["video_id"], "ep733316")
+        self.assertEqual(report["author"], "凡人修仙传")
+        self.assertTrue(Path(report["output_path"]).parent.name == "凡人修仙传")
+        self.assertTrue(any("默认解析第 1 集" in message for message in messages))
 
     def test_extract_cid_from_initial_state(self) -> None:
         html = '<script>window.__INITIAL_STATE__ = {"videoData":{"cid":39966543072}};</script>'

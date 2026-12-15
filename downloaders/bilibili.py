@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -28,6 +28,7 @@ LogFn = Callable[[str], None]
 
 _BILIBILI_URL_RE = re.compile(
     r"https?://(?:www\.|m\.)?bilibili\.com/video/(?:BV[A-Za-z0-9]+|av\d+)[^\s<>\"']*"
+    r"|https?://(?:www\.|m\.)?bilibili\.com/bangumi/play/(?:ep\d+|ss\d+)[^\s<>\"']*"
     r"|https?://b23\.tv/[A-Za-z0-9]+[^\s<>\"']*",
     re.IGNORECASE,
 )
@@ -53,7 +54,7 @@ class _ParallelDownloadUnavailable(RuntimeError):
 def extract_url(text: str) -> str:
     urls = extract_urls(text)
     if not urls:
-        raise BilibiliDownloadError("没有识别到 Bilibili 视频链接，请粘贴完整分享文本或链接。")
+        raise BilibiliDownloadError("没有识别到 Bilibili 视频或番剧链接，请粘贴完整分享文本或链接。")
     return urls[0]
 
 
@@ -77,6 +78,17 @@ def _url_key(url: str) -> str:
     return f"{host}{path}".lower()
 
 
+def normalize_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.netloc.lower() == "m.bilibili.com" and parsed.path.lower().startswith("/bangumi/"):
+        return urlunparse(parsed._replace(netloc="www.bilibili.com"))
+    return url
+
+
+def _is_bangumi_season_url(url: str) -> bool:
+    return bool(re.search(r"/bangumi/play/ss\d+", urlparse(url).path, re.IGNORECASE))
+
+
 def download_video(
     url: str,
     output_root: Path,
@@ -88,7 +100,7 @@ def download_video(
 ) -> dict:
     logger = log or (lambda _message: None)
     raise_if_cancelled()
-    url = extract_url(url)
+    url = normalize_url(extract_url(url))
     ffmpeg = find_executable("ffmpeg")
     ffprobe = find_executable("ffprobe")
     if not ffmpeg or not ffprobe:
@@ -99,6 +111,8 @@ def download_video(
 
     output_root = Path(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
+    if _is_bangumi_season_url(url):
+        logger("检测到 Bilibili 番剧季链接，当前默认解析第 1 集；如需指定单集，请复制该集的 ep 链接。")
     logger("正在解析 Bilibili 视频和可用清晰度...")
 
     try:
@@ -114,6 +128,8 @@ def download_video(
                 "quiet": True,
                 "no_warnings": False,
             }
+            if _is_bangumi_season_url(url):
+                options["playlist_items"] = "1"
             with YoutubeDL(options) as ydl:
                 load_bilibili_cookies(ydl, cookie_header)
                 info = ydl.extract_info(url, download=False)
@@ -125,7 +141,7 @@ def download_video(
                 missing = "视频" if not probe["has_video"] else "音频"
                 raise BilibiliDownloadError(f"下载结果缺少{missing}流，未将其保存为完成品。")
 
-            author = str(info.get("uploader") or info.get("uploader_id") or "未知作者")
+            author = _info_author(info)
             item_root = author_output_root(output_root, author, organize_by_author)
             target = unique_path(item_root / media_path.name)
             shutil.move(str(media_path), str(target))
@@ -159,7 +175,7 @@ def download_cover_only(
     organize_by_author: bool = False,
 ) -> dict:
     logger = log or (lambda _message: None)
-    url = extract_url(url)
+    url = normalize_url(extract_url(url))
     output_root = Path(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     options = {
@@ -171,18 +187,21 @@ def download_cover_only(
         "quiet": True,
         "no_warnings": False,
     }
+    if _is_bangumi_season_url(url):
+        options["playlist_items"] = "1"
+        logger("检测到 Bilibili 番剧季链接，当前默认解析第 1 集；如需指定单集，请复制该集的 ep 链接。")
     logger("正在解析 Bilibili 作品封面，不下载视频媒体...")
     try:
         with YoutubeDL(options) as ydl:
             load_bilibili_cookies(ydl, cookie_header)
             info = _unwrap_info(ydl.extract_info(url, download=False))
-        author = str(info.get("uploader") or info.get("uploader_id") or "未知作者")
+        author = _info_author(info)
         item_root = author_output_root(output_root, author, organize_by_author)
         cover = download_cover_from_info(info, item_root, logger)
         report = covers.build_cover_only_report(
             "Bilibili",
-            str(info.get("id") or ""),
-            str(info.get("title") or info.get("id") or "未命名视频"),
+            _info_content_id(info),
+            _info_title(info),
             author,
             str(info.get("webpage_url") or info.get("original_url") or url),
             cover,
@@ -215,35 +234,46 @@ def _unwrap_info(info) -> dict:
 def attach_backup_urls(info: dict, ydl: YoutubeDL, logger: LogFn, cookie_header: str = "") -> None:
     webpage_url = str(info.get("webpage_url") or info.get("original_url") or "")
     bvid_match = re.search(r"/video/(BV[A-Za-z0-9]+)", webpage_url, re.IGNORECASE)
-    if not webpage_url or not bvid_match:
+    ep_id = _extract_bangumi_ep_id(info, webpage_url)
+    if not webpage_url or (not bvid_match and not ep_id):
         return
     headers = {"User-Agent": "Mozilla/5.0", "Referer": webpage_url}
     if cookie_header:
         headers["Cookie"] = cookie_header
     try:
-        page = requests.get(webpage_url, headers=headers, timeout=(10, 30)).text
-        cid = extract_cid(page)
-        if not cid:
-            return
-        extractor = ydl.get_info_extractor("BiliBili")
-        extractor.initialize()
-        play_info = extractor._download_playinfo(  # noqa: SLF001 - yt-dlp omits Bilibili backup URLs from public formats.
-            bvid_match.group(1), cid, headers={"Referer": webpage_url}, query={"try_look": 1}, fatal=False
-        )
-        if not isinstance(play_info, dict):
+        dash: dict = {}
+        if bvid_match:
+            page = requests.get(webpage_url, headers=headers, timeout=(10, 30)).text
+            cid = extract_cid(page)
+            if not cid:
+                return
+            extractor = ydl.get_info_extractor("BiliBili")
+            extractor.initialize()
+            play_info = extractor._download_playinfo(  # noqa: SLF001 - yt-dlp omits Bilibili backup URLs from public formats.
+                bvid_match.group(1), cid, headers={"Referer": webpage_url}, query={"try_look": 1}, fatal=False
+            )
+            if isinstance(play_info, dict) and isinstance(play_info.get("dash"), dict):
+                dash = play_info["dash"]
+        elif ep_id:
+            response = requests.get(
+                "https://api.bilibili.com/pgc/player/web/v2/playurl",
+                params={"fnval": 12240, "fourk": 1, "ep_id": ep_id},
+                headers=headers,
+                timeout=(10, 30),
+            )
+            response.raise_for_status()
+            dash = _extract_bangumi_dash(response.json())
+        if not dash:
             return
         requested = info.get("requested_formats")
         requested = requested if isinstance(requested, list) else [info]
-        dash = play_info.get("dash") if isinstance(play_info.get("dash"), dict) else {}
-        stream_items = list(dash.get("video") or []) + list(dash.get("audio") or [])
+        stream_items = _dash_stream_items(dash)
         attached = 0
         for selected in requested:
             if not isinstance(selected, dict):
                 continue
             format_id = str(selected.get("format_id") or "")
             for item in stream_items:
-                if not isinstance(item, dict):
-                    continue
                 urls = stream_item_urls(item)
                 if not urls or not format_matches(format_id, selected, item, urls):
                     continue
@@ -254,6 +284,74 @@ def attach_backup_urls(info: dict, ydl: YoutubeDL, logger: LogFn, cookie_header:
             logger(f"已读取 Bilibili 备用媒体节点：{attached} 个。")
     except Exception as exc:  # noqa: BLE001 - backup enrichment is optional; primary URL remains usable.
         logger(f"Bilibili 备用节点读取失败，将使用主节点：{exc}")
+
+
+def _extract_bangumi_ep_id(info: dict, webpage_url: str) -> str:
+    episode_id = str(info.get("episode_id") or "").strip()
+    if episode_id.isdigit():
+        return episode_id
+    match = re.search(r"/bangumi/play/ep(\d+)", webpage_url, re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
+def _extract_bangumi_dash(payload) -> dict:
+    if not isinstance(payload, dict):
+        return {}
+    node = payload
+    for key in ("raw", "data", "result", "video_info"):
+        child = node.get(key)
+        if isinstance(child, dict):
+            node = child
+    dash = node.get("dash")
+    return dash if isinstance(dash, dict) else {}
+
+
+def _dash_stream_items(dash: dict) -> list[dict]:
+    items: list[dict] = []
+    for key in ("video", "audio"):
+        entries = dash.get(key)
+        if isinstance(entries, list):
+            items.extend(item for item in entries if isinstance(item, dict))
+    dolby = dash.get("dolby")
+    if isinstance(dolby, dict) and isinstance(dolby.get("audio"), list):
+        items.extend(item for item in dolby["audio"] if isinstance(item, dict))
+    flac = dash.get("flac")
+    if isinstance(flac, dict):
+        flac_audio = flac.get("audio")
+        if isinstance(flac_audio, dict):
+            items.append(flac_audio)
+        elif isinstance(flac_audio, list):
+            items.extend(item for item in flac_audio if isinstance(item, dict))
+    return items
+
+
+def _info_content_id(info: dict) -> str:
+    episode_id = str(info.get("episode_id") or "").strip()
+    if episode_id.isdigit():
+        return f"ep{episode_id}"
+    raw_id = str(info.get("id") or "").strip()
+    webpage_url = str(info.get("webpage_url") or info.get("original_url") or "")
+    if raw_id.isdigit() and re.search(r"/bangumi/play/ep\d+", webpage_url, re.IGNORECASE):
+        return f"ep{raw_id}"
+    return raw_id
+
+
+def _info_author(info: dict) -> str:
+    return str(
+        info.get("uploader")
+        or info.get("uploader_id")
+        or info.get("series")
+        or info.get("season")
+        or "未知作者"
+    )
+
+
+def _info_title(info: dict) -> str:
+    raw_title = str(info.get("title") or "").strip()
+    series = str(info.get("series") or "").strip()
+    if series and raw_title and series not in raw_title:
+        return f"{series} {raw_title}"
+    return raw_title or series or _info_content_id(info) or "未命名视频"
 
 
 def extract_cid(page_html: str) -> int:
@@ -308,7 +406,7 @@ def download_selected_media(
         ),
         None,
     )
-    stem = safe_filename(f"Bilibili_{info.get('title') or info.get('id') or '未命名视频'}_{info.get('id') or ''}", 180)
+    stem = safe_filename(f"Bilibili_{_info_title(info)}_{_info_content_id(info)}", 180)
 
     if video and audio:
         logger(f"已选择视频：{format_description(video)}")
@@ -798,9 +896,9 @@ def build_report(info: dict, target: Path, probe: dict) -> dict:
     return {
         "platform": "Bilibili",
         "kind": "video",
-        "video_id": str(info.get("id") or ""),
-        "title": str(info.get("title") or info.get("id") or "未命名视频"),
-        "author": str(info.get("uploader") or info.get("uploader_id") or "未知作者"),
+        "video_id": _info_content_id(info),
+        "title": _info_title(info),
+        "author": _info_author(info),
         "webpage_url": str(info.get("webpage_url") or info.get("original_url") or ""),
         "output_dir": str(target.parent),
         "output_path": str(target),
@@ -820,12 +918,10 @@ def download_cover_from_info(
     output_root: str | Path,
     logger: LogFn | None = None,
 ) -> dict:
-    video_id = str(info.get("id") or "")
-    stem = safe_filename(
-        f"Bilibili_{info.get('uploader') or info.get('uploader_id') or '未知作者'}_"
-        f"{info.get('title') or video_id or '未命名视频'}_{video_id}",
-        150,
-    )
+    video_id = _info_content_id(info)
+    author = _info_author(info)
+    raw_title = str(info.get("title") or video_id or "未命名视频")
+    stem = safe_filename(f"Bilibili_{author}_{raw_title}_{video_id}", 150)
     referer = str(info.get("webpage_url") or info.get("original_url") or BILIBILI_HOME_URL)
     return covers.download_best_cover(
         covers.info_cover_candidates(info, source_prefix="bilibili"),
@@ -999,8 +1095,11 @@ def unique_path(path: Path) -> Path:
 
 def _friendly_download_error(exc: Exception) -> str:
     message = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).strip()
-    if "login" in message.lower() or "cookie" in message.lower() or "会员" in message:
-        return f"当前视频或目标清晰度需要登录/会员权限：{message}"
+    lower = message.lower()
+    if "geo" in lower or "restricted" in lower or "地区" in message:
+        return f"当前番剧或视频存在地区限制，当前网络地区无法观看或下载：{message}"
+    if "login" in lower or "cookie" in lower or "premium" in lower or "会员" in message:
+        return f"当前视频或目标清晰度需要登录/大会员权限：{message}"
     return f"Bilibili 下载失败：{message}"
 
 
@@ -1035,6 +1134,9 @@ class _YtDlpLogger:
         pass
 
     def warning(self, message: str) -> None:
+        if "only preview format is available" in message.lower():
+            self._emit("提示", "当前账号权限仅能获取试看片段；如需完整正片，请确认已登录有效大会员账号。")
+            return
         self._emit("提示", message)
 
     def error(self, message: str) -> None:

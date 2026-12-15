@@ -1,5 +1,12 @@
 # 进度日志：融合下载器平台扩展
 
+## 阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（2026-12-15）
+- 用户反馈已开通大会员但粘贴 `https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web` 显示 `已识别：0 条内容`。根因是 `downloaders/bilibili.py` 原 `_BILIBILI_URL_RE` 仅匹配 `/video/BV...`、`/video/av...` 与 `b23.tv/...`，未匹配 `/bangumi/play/ep...` 和 `ss...`。
+- 已扩展 `downloaders/bilibili.py`：支持桌面/移动端 `bangumi/play/ep...` 与 `ss...` 链接提取与去重；移动端番剧链接自动规范化为 `www.bilibili.com` 适配 `yt-dlp`；`ss...` 番剧季链接限制 `playlist_items="1"` 避免抓取整季；作者/分组目录回退剧集名（如 `凡人修仙传`）、稳定 ID 规范为 `ep{id}`、封面命名不重复剧集名；`attach_backup_urls` 支持 `pgc/player/web/v2/playurl`（含杜比/FLAC 音频），Cookie 仅发往 Bilibili 官方域；补齐地区限制、大会员专属及试看片段中文提示。
+- 已更新 `README.md`、`tests/test_bilibili.py`（全量测试 195 -> 202）并将 `app_version.py` 升级至 `2.4.3`。
+- 实站验证 `ep733332`（未登录公开边界、独立临时目录）：GUI 输入框识别为 1 条内容，封面下载至 `凡人修仙传/`，并成功附带 6 个备用 CDN 节点（音视频各 4 路可用节点）。
+- 已构建 `dist/v2.4.3/Fusion Downloader.exe` 与 `dist/v2.4.3/融合下载器.exe`：250,963,945 字节，SHA-256 `af2d47f4f9b2b435eb0201f760d6065c55ffb2a8cc90885ca8565bce48edc80b`。归档核对确认内嵌 `app_version=2.4.3`、Bilibili 番剧解析函数及 `favicon.ico`/`Geist-SemiBold.ttf`/`Geist-OFL.txt`/`fusion_update_helper.ps1`/`deno.exe`/`ffmpeg.exe`/`ffprobe.exe` 齐全，无登录态或用户设置泄露。冒烟测试窗口响应正常并优雅关闭，剩余进程 0。
+
 ## 阶段 45：v2.4.2 提交、打包与 GitHub Release（2026-10-18）
 - 用户授权升级一个小版本并上传 GitHub，同时尝试软件 Release 上传。使用现有仓库 `sujingyan12138/fusion-downloader`，不引入其他发布目标。
 - 当前 main、远端 refs/heads/main 与 API 均为 `29b6d82a70f7c4ee63a34404dfe05533744e2a25`；7 个已有修改均来自本次知乎修复，无暂存或额外未跟踪文件。
