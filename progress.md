@@ -6,6 +6,9 @@
 - 修复：`fusion_update_helper.ps1` 与 `tests/test_update_helper_integration.ps1` 改用纯 ASCII `[char]0x...` 转义，并补充 `Wait-ExecutableRelease` 与 `Move-WithRetry` 处理 PyInstaller `--onefile` 启动器进程退出间隙；`tests/test_updater.py` 新增纯 ASCII 断言及 Python 真实 Unicode 中文路径回归测试。
 - 版本升至 `2.4.4`；204 项单元测试、PowerShell 替换与回滚集成测试、`compileall`、`git diff --check` 全部通过。
 - 已构建 `dist/v2.4.4/Fusion Downloader.exe`（250,964,442 字节，SHA-256 `5abb8ed42b77077161dc6e9f4f52c7ebfb496a9f45274e4abe36a414dedb31ec`），归档核对内嵌 `app_version=2.4.4`、纯 ASCII `fusion_update_helper.ps1` 与全部必需二进制；已备份旧版 `v2.4.1` 至 `dist/更新备份/Fusion.Downloader.v2.4.1.bak.exe`，原地更新 `dist/Fusion Downloader.exe` 与 `dist/融合下载器.exe` 并清理两个乱码目录，保留 `Bilibili浏览器登录态/`、`下载器设置.json` 与 `下载结果/`。
+- 源码提交 `13a369281aa8527a4f391c71a00cb3337f4a3f5d`（`fix: 修复自更新助手中文路径编码问题并升级至 2.4.4`）已推送 `origin/main`。
+- 正式 GitHub Release `v2.4.4`（Release ID `482912394`，资产 ID `884194167`，`Fusion.Downloader.exe`，250,964,442 字节，digest `sha256:5abb8ed42b77077161dc6e9f4f52c7ebfb496a9f45274e4abe36a414dedb31ec`）已校验一致并发布为最新稳定版：https://github.com/sujingyan12138/fusion-downloader/releases/tag/v2.4.4 。
+- 实测 `services.updater.check_for_update`：`2.4.3 -> 2.4.4` 返回 `update_available=True` 且大小与 SHA-256 完整一致；`2.4.4 -> 2.4.4` 返回 `update_available=False`。
 
 ## 阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（2026-12-15）
 - 用户反馈已开通大会员但粘贴 `https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web` 显示 `已识别：0 条内容`。根因是 `downloaders/bilibili.py` 原 `_BILIBILI_URL_RE` 仅匹配 `/video/BV...`、`/video/av...` 与 `b23.tv/...`，未匹配 `/bangumi/play/ep...` 和 `ss...`。
