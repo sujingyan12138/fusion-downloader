@@ -1,7 +1,10 @@
 $ErrorActionPreference = "Stop"
 $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ("fusion-updater-fixture-" + [guid]::NewGuid().ToString("N"))
+$updateDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x4e34)$([char]0x65f6)$([char]0x6587)$([char]0x4ef6)"
+$backupDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x5907)$([char]0x4efd)"
+$logDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x65e5)$([char]0x5fd7)"
 $current = Join-Path $fixtureRoot "Fusion Downloader.exe"
-$updateDir = Join-Path $fixtureRoot "更新临时文件"
+$updateDir = Join-Path $fixtureRoot $updateDirName
 $staged = Join-Path $updateDir "Fusion.Downloader-v9.9.9.exe"
 $helper = Join-Path (Split-Path $PSScriptRoot -Parent) "fusion_update_helper.ps1"
 
@@ -37,7 +40,7 @@ public static class Program {
         throw "Update helper exited with $LASTEXITCODE."
     }
 
-    $backup = Join-Path $fixtureRoot "更新备份\Fusion.Downloader.previous.exe"
+    $backup = Join-Path (Join-Path $fixtureRoot $backupDirName) "Fusion.Downloader.previous.exe"
     $currentHash = (Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash
     $backupHash = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
     $running = @(
@@ -49,7 +52,7 @@ public static class Program {
         if ($currentHash -ne $newHash) { throw "Current executable was not replaced by the staged version." }
         if ($backupHash -ne $oldHash) { throw "Backup does not match the old executable." }
         if ($running.Count -lt 1) { throw "Updated executable did not remain running for startup verification." }
-        if (-not (Test-Path -LiteralPath (Join-Path $fixtureRoot "更新日志\latest-update.log"))) {
+        if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $fixtureRoot $logDirName) "latest-update.log"))) {
             throw "Update log was not created."
         }
         Write-Output "Update helper integration passed."
@@ -62,7 +65,7 @@ public static class Program {
 
     $rollbackRoot = Join-Path $fixtureRoot "rollback"
     $rollbackCurrent = Join-Path $rollbackRoot "Fusion Downloader.exe"
-    $rollbackUpdateDir = Join-Path $rollbackRoot "更新临时文件"
+    $rollbackUpdateDir = Join-Path $rollbackRoot $updateDirName
     $brokenStaged = Join-Path $rollbackUpdateDir "Fusion.Downloader-v10.0.0.exe"
     New-Item -ItemType Directory -Path $rollbackUpdateDir -Force | Out-Null
     $oldSource = @"
@@ -93,7 +96,7 @@ public static class BrokenNewProgram {
     }
 
     $restoredHash = (Get-FileHash -LiteralPath $rollbackCurrent -Algorithm SHA256).Hash
-    $rollbackBackup = Join-Path $rollbackRoot "更新备份\Fusion.Downloader.previous.exe"
+    $rollbackBackup = Join-Path (Join-Path $rollbackRoot $backupDirName) "Fusion.Downloader.previous.exe"
     $restoredProcesses = @(
         Get-Process -ErrorAction SilentlyContinue | Where-Object {
             try { $_.Path -eq $rollbackCurrent } catch { $false }

@@ -4,7 +4,15 @@
 在现有 Windows GUI 下载器中持续接入并完善视频平台：已完成 Bilibili、YouTube 和 TikTok 最高质量视频下载；当前让 Bilibili 速度档位真正作用于单视频媒体传输，同时保留备用 CDN、严格分段校验、稳定回退和最高质量验收。
 
 ## 当前阶段
-阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（完成）
+阶段 47：修复自更新助手中文路径编码并发布 v2.4.4（进行中）
+
+## 阶段 47：修复自更新助手中文路径编码并发布 v2.4.4（2026-12-15）
+- [x] 定位 `v2.4.1 -> v2.4.3` 软件内自更新未生效根因：`fusion_update_helper.ps1` 无 UTF-8 BOM，中文 Windows PowerShell 5.1 按 GBK 解码将 `更新临时文件` 读成乱码 `鏇存柊涓存椂鏂囦欢`，与 Python 传入的真实 Unicode 路径不匹配导致拒绝替换。
+- [x] 将 `fusion_update_helper.ps1` 与 `tests/test_update_helper_integration.ps1` 改为纯 ASCII Unicode 转义，补充 PyInstaller 单文件退出等待与移动重试，并在 `tests/test_updater.py` 新增纯 ASCII 检查及 Python 传真实中文路径的回归测试。
+- [x] 升级 `app_version.py` 至 `2.4.4`，通过 204 项单元测试、PowerShell 替换/回滚集成测试、`compileall` 与 `git diff --check`。
+- [x] 构建并校验 `v2.4.4` 单文件 EXE，原地安全更新用户 `dist/Fusion Downloader.exe` 与 `dist/融合下载器.exe`（备份旧版至 `dist/更新备份/`，清理乱码目录，保留登录态与下载结果）。
+- [ ] 提交并推送源码至 `origin/main`，发布正式 GitHub Release `v2.4.4` 并核对资产大小与 SHA-256。
+- **状态：** in_progress
 
 ## 阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（2026-12-15）
 - [x] 定位 Bilibili 番剧链接（`bangumi/play/ep...`、`ss...`）无法识别的根因并确认 `yt-dlp` 的 `BiliBiliBangumi` 能力。

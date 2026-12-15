@@ -268,6 +268,66 @@ class HelperLaunchTests(unittest.TestCase):
             self.assertIn(str(helper_copy), command)
             self.assertIn(str(current.resolve()), command)
 
+    def test_update_helper_script_is_pure_ascii_for_powershell_51(self) -> None:
+        helper_path = Path(__file__).resolve().parents[1] / "fusion_update_helper.ps1"
+        raw = helper_path.read_bytes()
+        try:
+            raw.decode("ascii")
+        except UnicodeDecodeError as exc:
+            self.fail(
+                f"fusion_update_helper.ps1 must stay pure ASCII so Windows PowerShell 5.1 "
+                f"does not mis-decode UTF-8 without BOM as GBK: {exc}"
+            )
+
+    def test_update_helper_accepts_unicode_owned_dir_from_python(self) -> None:
+        import os
+        import subprocess
+
+        if os.name != "nt":
+            self.skipTest("Windows PowerShell helper test")
+        helper_path = Path(__file__).resolve().parents[1] / "fusion_update_helper.ps1"
+        with tempfile.TemporaryDirectory() as temp_name:
+            app_dir = Path(temp_name)
+            update_dir = app_dir / "更新临时文件"
+            update_dir.mkdir()
+            current = app_dir / "Fusion Downloader.exe"
+            staged = update_dir / "Fusion.Downloader-v2.4.4.exe"
+            staged.write_bytes(b"staged")
+            # Intentionally omit `current` so helper stops right after passing
+            # the owned-directory prefix check without launching any process.
+            result = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(helper_path),
+                    "-CurrentPath",
+                    str(current),
+                    "-StagedPath",
+                    str(staged),
+                    "-ParentPid",
+                    "999999",
+                    "-CurrentVersion",
+                    "2.4.3",
+                    "-LatestVersion",
+                    "2.4.4",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            log_file = app_dir / "更新日志" / "latest-update.log"
+            self.assertTrue(log_file.is_file(), f"Expected Unicode 更新日志 dir; got {list(app_dir.iterdir())}")
+            self.assertTrue((app_dir / "更新备份").is_dir())
+            log_text = log_file.read_text(encoding="utf-8")
+            self.assertIn("Current executable does not exist.", log_text)
+            self.assertNotIn("outside the owned update directory", log_text)
+
 
 if __name__ == "__main__":
     unittest.main()

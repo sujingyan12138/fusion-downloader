@@ -10,9 +10,15 @@ $ErrorActionPreference = "Stop"
 $current = [IO.Path]::GetFullPath($CurrentPath)
 $staged = [IO.Path]::GetFullPath($StagedPath)
 $appDir = [IO.Path]::GetDirectoryName($current)
-$updateDir = [IO.Path]::GetFullPath((Join-Path $appDir "更新临时文件"))
-$backupDir = Join-Path $appDir "更新备份"
-$logDir = Join-Path $appDir "更新日志"
+
+# Keep this script pure ASCII so Windows PowerShell 5.1 never mis-decodes UTF-8 without BOM as GBK.
+$updateDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x4e34)$([char]0x65f6)$([char]0x6587)$([char]0x4ef6)"
+$backupDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x5907)$([char]0x4efd)"
+$logDirName = "$([char]0x66f4)$([char]0x65b0)$([char]0x65e5)$([char]0x5fd7)"
+
+$updateDir = [IO.Path]::GetFullPath((Join-Path $appDir $updateDirName))
+$backupDir = Join-Path $appDir $backupDirName
+$logDir = Join-Path $appDir $logDirName
 $backup = Join-Path $backupDir "Fusion.Downloader.previous.exe"
 $logPath = Join-Path $logDir "latest-update.log"
 
@@ -22,6 +28,41 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 function Write-UpdateLog([string]$Message) {
     $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
     [IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+}
+
+function Wait-ExecutableRelease([string]$TargetPath, [int]$TimeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $holders = @(
+            Get-Process -ErrorAction SilentlyContinue | Where-Object {
+                try {
+                    $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $TargetPath)
+                }
+                catch {
+                    $false
+                }
+            }
+        )
+        if ($holders.Count -eq 0) {
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Move-WithRetry([string]$Source, [string]$Destination, [int]$Attempts = 15) {
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            Move-Item -LiteralPath $Source -Destination $Destination -Force
+            return
+        }
+        catch {
+            if ($attempt -ge $Attempts) {
+                throw
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
 }
 
 try {
@@ -44,13 +85,14 @@ try {
             throw "The application did not exit within 120 seconds."
         }
     }
+    Wait-ExecutableRelease -TargetPath $current -TimeoutSeconds 30
 
     if (Test-Path -LiteralPath $backup) {
         Remove-Item -LiteralPath $backup -Force
     }
-    Move-Item -LiteralPath $current -Destination $backup
+    Move-WithRetry -Source $current -Destination $backup
     try {
-        Move-Item -LiteralPath $staged -Destination $current
+        Move-WithRetry -Source $staged -Destination $current
         $newProcess = Start-Process -FilePath $current -WorkingDirectory $appDir -PassThru -WindowStyle Normal
         Start-Sleep -Seconds 5
         if ($newProcess.HasExited) {
@@ -62,7 +104,7 @@ try {
         if (Test-Path -LiteralPath $current) {
             Remove-Item -LiteralPath $current -Force
         }
-        Move-Item -LiteralPath $backup -Destination $current
+        Move-WithRetry -Source $backup -Destination $current
         Start-Process -FilePath $current -WorkingDirectory $appDir -WindowStyle Normal | Out-Null
         throw
     }

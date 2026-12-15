@@ -1,5 +1,12 @@
 # 进度日志：融合下载器平台扩展
 
+## 阶段 47：修复自更新助手中文路径编码并发布 v2.4.4（2026-12-15）
+- 用户反馈从 `v2.4.1` 点击自更新确认后再次打开仍是 `v2.4.1`。现场排查 `dist/` 发现乱码目录 `鏇存柊澶囦唤`/`鏇存柊鏃ュ織`，日志 3 次记录 `Update failed: Staged executable is outside the owned update directory.`。
+- 根因：`fusion_update_helper.ps1` 原为无 BOM UTF-8，Windows PowerShell 5.1 默认按 GBK（CP936）解析，把脚本里的 `"更新临时文件"` 读成乱码，与 Python 传入的 Unicode 路径不匹配；原集成测试脚本也无 BOM UTF-8，两边同时乱码互相抵消导致测试未暴露问题。
+- 修复：`fusion_update_helper.ps1` 与 `tests/test_update_helper_integration.ps1` 改用纯 ASCII `[char]0x...` 转义，并补充 `Wait-ExecutableRelease` 与 `Move-WithRetry` 处理 PyInstaller `--onefile` 启动器进程退出间隙；`tests/test_updater.py` 新增纯 ASCII 断言及 Python 真实 Unicode 中文路径回归测试。
+- 版本升至 `2.4.4`；204 项单元测试、PowerShell 替换与回滚集成测试、`compileall`、`git diff --check` 全部通过。
+- 已构建 `dist/v2.4.4/Fusion Downloader.exe`（250,964,442 字节，SHA-256 `5abb8ed42b77077161dc6e9f4f52c7ebfb496a9f45274e4abe36a414dedb31ec`），归档核对内嵌 `app_version=2.4.4`、纯 ASCII `fusion_update_helper.ps1` 与全部必需二进制；已备份旧版 `v2.4.1` 至 `dist/更新备份/Fusion.Downloader.v2.4.1.bak.exe`，原地更新 `dist/Fusion Downloader.exe` 与 `dist/融合下载器.exe` 并清理两个乱码目录，保留 `Bilibili浏览器登录态/`、`下载器设置.json` 与 `下载结果/`。
+
 ## 阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（2026-12-15）
 - 用户反馈已开通大会员但粘贴 `https://www.bilibili.com/bangumi/play/ep733332/?share_source=copy_web` 显示 `已识别：0 条内容`。根因是 `downloaders/bilibili.py` 原 `_BILIBILI_URL_RE` 仅匹配 `/video/BV...`、`/video/av...` 与 `b23.tv/...`，未匹配 `/bangumi/play/ep...` 和 `ss...`。
 - 已扩展 `downloaders/bilibili.py`：支持桌面/移动端 `bangumi/play/ep...` 与 `ss...` 链接提取与去重；移动端番剧链接自动规范化为 `www.bilibili.com` 适配 `yt-dlp`；`ss...` 番剧季链接限制 `playlist_items="1"` 避免抓取整季；作者/分组目录回退剧集名（如 `凡人修仙传`）、稳定 ID 规范为 `ep{id}`、封面命名不重复剧集名；`attach_backup_urls` 支持 `pgc/player/web/v2/playurl`（含杜比/FLAC 音频），Cookie 仅发往 Bilibili 官方域；补齐地区限制、大会员专属及试看片段中文提示。
