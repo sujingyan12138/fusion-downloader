@@ -6,6 +6,9 @@
 - 已更新 `README.md`、`tests/test_bilibili.py`（全量测试 195 -> 202）并将 `app_version.py` 升级至 `2.4.3`。
 - 实站验证 `ep733332`（未登录公开边界、独立临时目录）：GUI 输入框识别为 1 条内容，封面下载至 `凡人修仙传/`，并成功附带 6 个备用 CDN 节点（音视频各 4 路可用节点）。
 - 已构建 `dist/v2.4.3/Fusion Downloader.exe` 与 `dist/v2.4.3/融合下载器.exe`：250,963,945 字节，SHA-256 `af2d47f4f9b2b435eb0201f760d6065c55ffb2a8cc90885ca8565bce48edc80b`。归档核对确认内嵌 `app_version=2.4.3`、Bilibili 番剧解析函数及 `favicon.ico`/`Geist-SemiBold.ttf`/`Geist-OFL.txt`/`fusion_update_helper.ps1`/`deno.exe`/`ffmpeg.exe`/`ffprobe.exe` 齐全，无登录态或用户设置泄露。冒烟测试窗口响应正常并优雅关闭，剩余进程 0。
+- 源码提交 `f2f5fbffc41679232c375202f4e8a93df1f48400`（`feat: 支持 Bilibili 番剧/国创链接并升级至 2.4.3`）已推送 `origin/main`。
+- 正式 GitHub Release `v2.4.3`（Release ID `482764394`，目标提交 `f2f5fbffc41679232c375202f4e8a93df1f48400`）通过系统原生 `curl.exe` 上传完成（HTTP 201，资产 ID `883829128`，`Fusion.Downloader.exe`，250,963,945 字节，digest `sha256:af2d47f4f9b2b435eb0201f760d6065c55ffb2a8cc90885ca8565bce48edc80b` 与本地完全一致），已正式发布为稳定 `latest`：https://github.com/sujingyan12138/fusion-downloader/releases/tag/v2.4.3 。
+- 实测 `services.updater.check_for_update`：`2.4.1 -> 2.4.3` 返回 `update_available=True` 且大小与 SHA-256 校验字段完整；`2.4.3 -> 2.4.3` 返回 `update_available=False`。
 
 ## 阶段 45：v2.4.2 提交、打包与 GitHub Release（2026-10-18）
 - 用户授权升级一个小版本并上传 GitHub，同时尝试软件 Release 上传。使用现有仓库 `sujingyan12138/fusion-downloader`，不引入其他发布目标。

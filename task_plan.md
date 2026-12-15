@@ -4,15 +4,15 @@
 在现有 Windows GUI 下载器中持续接入并完善视频平台：已完成 Bilibili、YouTube 和 TikTok 最高质量视频下载；当前让 Bilibili 速度档位真正作用于单视频媒体传输，同时保留备用 CDN、严格分段校验、稳定回退和最高质量验收。
 
 ## 当前阶段
-阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（进行中）
+阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（完成）
 
 ## 阶段 46：Bilibili 番剧/国创支持与 v2.4.3 发布（2026-12-15）
 - [x] 定位 Bilibili 番剧链接（`bangumi/play/ep...`、`ss...`）无法识别的根因并确认 `yt-dlp` 的 `BiliBiliBangumi` 能力。
 - [x] 扩展 `downloaders/bilibili.py` 支持番剧/国创链接提取、移动端规范化、`ss...` 单集限制、剧集元数据命名、PGC 备用 CDN 节点及会员/地区/试看中文提示。
 - [x] 补充单元测试与 `README.md` 说明，升级 `app_version.py` 至 `2.4.3`。
 - [x] 完成全量测试、语法与 diff 检查，构建并验证 `v2.4.3` 单文件 EXE。
-- [ ] 提交并推送源码至 `origin/main`，发布正式 GitHub Release `v2.4.3` 并核对资产大小与 SHA-256。
-- **状态：** in_progress
+- [x] 提交并推送源码至 `origin/main`，发布正式 GitHub Release `v2.4.3` 并核对资产大小与 SHA-256。
+- **状态：** complete
 
 ## 阶段 45：v2.4.2 提交、打包与 GitHub Release（2026-10-18）
 - [x] 核对 main 与远端一致、GitHub 权限、现有稳定版 v2.4.1。
